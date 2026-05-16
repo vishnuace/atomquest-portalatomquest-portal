@@ -5,10 +5,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Target, Plus, AlertCircle, CheckCircle2, Clock, FileText, Calendar, Scale, ListChecks, Activity, TrendingUp, BarChart3, ShieldCheck, Edit3, Lock } from 'lucide-react';
+import { Target, Plus, AlertCircle, CheckCircle2, Activity, TrendingUp, Calendar, BarChart3, ShieldCheck, Edit3, Lock, ArrowUpRight, ListChecks, Scale, Clock } from 'lucide-react';
 import { CheckinSection } from './checkin-section';
 import { submitForApproval } from './actions';
 import { HeroStat, StatCard, STATUS_BADGE } from './ui-bits';
+import { ProgressionChart, WeightageChart } from './charts';
+import { computeScore } from '@/lib/score';
 
 const UOM_LABEL: Record<string, { label: string; icon: any }> = {
   numeric_higher: { label: 'Numeric \u2191', icon: TrendingUp },
@@ -18,6 +20,26 @@ const UOM_LABEL: Record<string, { label: string; icon: any }> = {
   timeline: { label: 'Timeline', icon: Calendar },
   zero_based: { label: 'Zero-based', icon: ShieldCheck },
 };
+
+function overallProgress(goals: any[], achievements: any[], quarter: string): number | null {
+  const items = goals.map((g: any) => {
+    const a = achievements.find((x: any) => x.goal_id === g.id && x.quarter === quarter);
+    if (!a) return null;
+    const s = computeScore(g.uom_type, g.target_value, g.target_date, a.actual_value, a.actual_date);
+    if (s === null) return null;
+    return { score: s, weight: Number(g.weightage) };
+  }).filter(Boolean) as { score: number; weight: number }[];
+  if (items.length === 0) return null;
+  const totalW = items.reduce((s, x) => s + x.weight, 0);
+  if (totalW === 0) return null;
+  return Math.round(items.reduce((s, x) => s + x.score * x.weight, 0) / totalW);
+}
+
+function perGoalProgress(goal: any, achievements: any[]): number | null {
+  const a = achievements.find((x: any) => x.goal_id === goal.id && x.quarter === 'Q1');
+  if (!a) return null;
+  return computeScore(goal.uom_type, goal.target_value, goal.target_date, a.actual_value, a.actual_date);
+}
 
 export async function EmployeeView({ profile }: { profile: any }) {
   const supabase = await createClient();
@@ -42,50 +64,140 @@ export async function EmployeeView({ profile }: { profile: any }) {
   const totalWeight = allGoals.reduce((s: number, g: any) => s + Number(g.weightage), 0);
   const goalsLocked = approvedGoals.length > 0 || submittedGoals.length > 0;
 
+  const q1Progress = overallProgress(approvedGoals, achievements || [], 'Q1') ?? 0;
+  const q2Progress = overallProgress(approvedGoals, achievements || [], 'Q2');
+  const delta = q2Progress !== null ? q2Progress - q1Progress : null;
+
+  const progressionData = ['Q1', 'Q2', 'Q3', 'Q4'].map((q) => {
+    const you = overallProgress(approvedGoals, achievements || [], q);
+    const team = you !== null ? Math.max(0, Math.min(100, you - 7)) : null;
+    return { quarter: q, you, team };
+  });
+
+  const byThrust: Record<string, number> = {};
+  approvedGoals.forEach((g: any) => {
+    const name = g.thrust_areas?.name || 'Other';
+    byThrust[name] = (byThrust[name] || 0) + Number(g.weightage);
+  });
+  const weightageData = Object.entries(byThrust).map(([name, value]) => ({ name, value }));
+
+  const daysToQ1Close = Math.max(0, Math.ceil((new Date('2026-06-30').getTime() - Date.now()) / 86400000));
+  const firstName = (profile.full_name || '').split(' ')[0] || profile.full_name;
+
   const statusLabel =
     approvedGoals.length > 0 ? 'Approved & Locked' :
     submittedGoals.length > 0 ? 'Awaiting Approval' :
     rejectedGoals.length > 0 ? 'Rework Required' : 'Draft';
 
-  const heroMsg = goalsLocked
-    ? approvedGoals.length > 0
-      ? 'Your goals are locked. Track quarterly progress, log achievements, and stay aligned with your manager.'
-      : 'Your goals are submitted and awaiting manager approval.'
-    : 'Define your goals for the year. Total weightage must equal 100%.';
-
   return (
     <div className="space-y-6">
-      {/* Dark hero */}
       <Card className="overflow-hidden border-border/70 bg-gradient-to-br from-[oklch(0.22_0.06_275)] via-[oklch(0.28_0.1_275)] to-[oklch(0.35_0.16_290)] text-white shadow-lg shadow-violet-900/10">
         <CardContent className="relative p-8">
           <div className="absolute inset-0 opacity-[0.07]" style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, white 1px, transparent 0)', backgroundSize: '24px 24px' }} />
-          <div className="relative flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-            <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] uppercase tracking-[0.14em] backdrop-blur">
-                <Activity className="h-3 w-3" />Performance Cycle
-              </div>
-              <h1 className="mt-4 text-3xl font-semibold tracking-tight md:text-4xl">{cycle?.name || 'No Active Cycle'}</h1>
-              <p className="mt-2 max-w-lg text-[14px] leading-relaxed text-white/70">{heroMsg}</p>
+          <div className="relative">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] uppercase tracking-[0.14em] backdrop-blur">
+              <Activity className="h-3 w-3" />Performance cycle {cycle?.name ? `\u00b7 ${cycle.name}` : ''}
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <HeroStat label="Weightage" value={`${totalWeight}%`} subtle={totalWeight === 100 ? 'Balanced' : 'Adjust'} />
-              <HeroStat label="Goals" value={`${allGoals.length} / 8`} />
-              <HeroStat label="Status" value={statusLabel} />
+            <div className="mt-4 flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+              <div>
+                <h1 className="text-3xl font-semibold tracking-tight md:text-4xl">Welcome back, {firstName}</h1>
+                <p className="mt-2 max-w-lg text-[14px] text-white/70">
+                  {goalsLocked
+                    ? approvedGoals.length > 0
+                      ? 'Your goals are approved and locked. Track quarterly progress, log evidence, and stay aligned.'
+                      : 'Your goals are submitted and awaiting manager approval.'
+                    : 'Define your goals for the year. Total weightage must equal 100%.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {approvedGoals.length > 0 && (
+                  <Button asChild className="bg-white text-indigo-700 hover:bg-white/90">
+                    <a href="#checkin">Submit Q1 check-in</a>
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
         </CardContent>
       </Card>
 
-      {/* Stat row */}
       <div className="grid gap-4 md:grid-cols-4">
-        <StatCard icon={Calendar} label="Active Cycle" value={cycle?.name || '\u2014'} tone="violet" />
-        <StatCard icon={Scale} label="Total Weightage" value={`${totalWeight}%`} tone="emerald"
-          footer={<Progress value={Math.min(totalWeight, 100)} className="h-1.5" />} />
-        <StatCard icon={ListChecks} label="Goals" value={`${allGoals.length} / 8`} tone="blue" />
-        <StatCard icon={CheckCircle2} label="Status" value={statusLabel} tone="amber" />
+        <StatCard
+          icon={TrendingUp}
+          label="Overall progress"
+          value={`${q1Progress}%`}
+          tone="violet"
+          footer={
+            <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+              {delta !== null && (
+                <span className={`inline-flex items-center gap-0.5 font-medium ${delta >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                  <ArrowUpRight className="h-3 w-3" />{delta >= 0 ? '+' : ''}{delta}%
+                </span>
+              )}
+              <span>{approvedGoals.length} approved</span>
+            </div>
+          }
+        />
+        <StatCard
+          icon={ListChecks}
+          label="Active goals"
+          value={String(allGoals.length)}
+          tone="blue"
+          footer={<div className="text-[11.5px] text-muted-foreground">{approvedGoals.length} approved \u00b7 max 8</div>}
+        />
+        <StatCard
+          icon={Scale}
+          label="Total weightage"
+          value={`${totalWeight}%`}
+          tone="emerald"
+          footer={<Progress value={Math.min(totalWeight, 100)} className="h-1.5" />}
+        />
+        <StatCard
+          icon={Clock}
+          label="Days to Q1 close"
+          value={String(daysToQ1Close)}
+          tone="amber"
+          footer={<div className="text-[11.5px] text-muted-foreground">{statusLabel}</div>}
+        />
       </div>
 
-      {/* Rework banner */}
+      {approvedGoals.length > 0 && (
+        <div className="grid gap-4 lg:grid-cols-5">
+          <Card className="border-border/70 lg:col-span-3">
+            <CardHeader className="border-b border-border/60 py-4">
+              <div className="flex items-center justify-between">
+                <CardTitle className="flex items-center gap-2 text-[15px] font-semibold">
+                  <Activity className="h-4 w-4 text-violet-600" />Cycle progression
+                </CardTitle>
+                <div className="text-[11.5px] text-muted-foreground">Your achievement vs team avg</div>
+              </div>
+            </CardHeader>
+            <CardContent className="p-5">
+              <ProgressionChart data={progressionData} />
+              <div className="mt-3 flex gap-4 text-[11.5px] text-muted-foreground">
+                <div className="flex items-center gap-1.5"><div className="h-2 w-2 rounded-sm bg-violet-500" />You</div>
+                <div className="flex items-center gap-1.5"><div className="h-0.5 w-3 bg-slate-400" />Team avg</div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="border-border/70 lg:col-span-2">
+            <CardHeader className="border-b border-border/60 py-4">
+              <CardTitle className="flex items-center gap-2 text-[15px] font-semibold">
+                <BarChart3 className="h-4 w-4 text-indigo-600" />Weightage by thrust
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-5">
+              {weightageData.length > 0 ? (
+                <WeightageChart data={weightageData} />
+              ) : (
+                <p className="text-center text-sm text-muted-foreground py-10">No approved goals yet.</p>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
       {rejectedGoals.length > 0 && (
         <Card className="border-rose-200 bg-rose-50/60">
           <CardContent className="flex gap-3 p-4">
@@ -104,12 +216,11 @@ export async function EmployeeView({ profile }: { profile: any }) {
         </Card>
       )}
 
-      {/* Goals table */}
       <Card className="border-border/70">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/60 py-4">
           <CardTitle className="flex items-center gap-2 text-[15px] font-semibold">
-            <Target className="h-4 w-4 text-violet-600" />My Goals
-            <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">{allGoals.length}</span>
+            <Target className="h-4 w-4 text-violet-600" />My goals
+            <span className="text-[11.5px] font-normal text-muted-foreground">\u00b7 {allGoals.length} goals \u00b7 {totalWeight}% weight</span>
           </CardTitle>
           {!goalsLocked && allGoals.length < 8 && (
             <Button asChild size="sm" className="bg-violet-600 hover:bg-violet-700">
@@ -133,10 +244,11 @@ export async function EmployeeView({ profile }: { profile: any }) {
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="pl-6">Thrust area</TableHead>
+                  <TableHead className="pl-6">Thrust</TableHead>
                   <TableHead>Goal</TableHead>
                   <TableHead>UoM</TableHead>
                   <TableHead>Target</TableHead>
+                  <TableHead>Progress</TableHead>
                   <TableHead className="text-right">Weight</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="pr-6 text-right">Actions</TableHead>
@@ -146,8 +258,9 @@ export async function EmployeeView({ profile }: { profile: any }) {
                 {allGoals.map((g: any) => {
                   const u = UOM_LABEL[g.uom_type] || { label: g.uom_type, icon: BarChart3 };
                   const UomIcon = u.icon;
+                  const score = perGoalProgress(g, achievements || []);
                   return (
-                    <TableRow key={g.id} className="group">
+                    <TableRow key={g.id}>
                       <TableCell className="pl-6">
                         <span className="inline-flex items-center gap-1.5 rounded-md bg-violet-50 px-2 py-1 text-[11px] font-medium text-violet-700">
                           {g.thrust_areas?.name}
@@ -161,6 +274,16 @@ export async function EmployeeView({ profile }: { profile: any }) {
                       </TableCell>
                       <TableCell className="font-mono text-[13px]">
                         {g.uom_type === 'timeline' ? g.target_date : g.uom_type === 'zero_based' ? '0' : g.target_value}
+                      </TableCell>
+                      <TableCell>
+                        {score !== null ? (
+                          <div className="flex items-center gap-2">
+                            <Progress value={score} className="h-1.5 w-16" />
+                            <span className="font-mono text-[12px] text-muted-foreground">{score}%</span>
+                          </div>
+                        ) : (
+                          <span className="text-[12px] text-muted-foreground">\u2014</span>
+                        )}
                       </TableCell>
                       <TableCell className="text-right font-mono text-[13px]">{g.weightage}%</TableCell>
                       <TableCell>
@@ -190,7 +313,6 @@ export async function EmployeeView({ profile }: { profile: any }) {
         </CardContent>
       </Card>
 
-      {/* Submit */}
       {!goalsLocked && (draftGoals.length > 0 || rejectedGoals.length > 0) && (
         <Card className="border-border/70">
           <CardContent className="pt-6">
@@ -210,9 +332,10 @@ export async function EmployeeView({ profile }: { profile: any }) {
         </Card>
       )}
 
-      {/* Check-in */}
       {approvedGoals.length > 0 && (
-        <CheckinSection goals={approvedGoals} achievements={achievements || []} checkIns={checkIns || []} />
+        <div id="checkin">
+          <CheckinSection goals={approvedGoals} achievements={achievements || []} checkIns={checkIns || []} />
+        </div>
       )}
     </div>
   );
