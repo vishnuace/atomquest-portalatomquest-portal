@@ -1,36 +1,71 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AtomQuest Goal Portal
 
-## Getting Started
+In-house goal setting & tracking portal built for AtomQuest Hackathon 1.0.
 
-First, run the development server:
+**Live demo:** https://atomquest-portalatomquest-portal.vercel.app
+
+## Demo Credentials
+
+All passwords: `Demo@1234`
+
+| Role | Email |
+|---|---|
+| Employee | `employee@demo.com` |
+| Manager (L1) | `manager@demo.com` |
+| Admin / HR | `admin@demo.com` |
+
+## What it does
+
+End-to-end goal management across a yearly performance cycle:
+
+- **Employees** create up to 8 goals (6 UoM types), validation enforces sum-of-weightages = 100% and min 10% per goal, submit for approval
+- **Managers (L1)** review submissions, edit inline, approve or return for rework with comment
+- **Admin / HR** monitors org-wide completion, unlocks goal sheets, exports CSV, audits the trail
+- **Quarterly check-ins (Q1-Q4):** employees log actuals, system auto-computes scores via 4 UoM formulas (Min, Max, Timeline, Zero-based), manager logs check-in comment
+
+## Stack
+
+- **Next.js 16** (App Router, React Server Components, Server Actions, TypeScript)
+- **Supabase** (PostgreSQL + Auth + RLS, region: Mumbai)
+- **Tailwind v4 + shadcn/ui + lucide-react + Recharts** (oklch design system)
+- **Vercel** (deployment, edge network, auto-redeploy from GitHub)
+
+Total infra cost: **$0/month** at hackathon scale.
+
+## BRD compliance
+
+- Phase 1: Goal creation, validation (sum=100, min 10%, max 8), L1 approval workflow, lock-after-approve, shared goal support via `parent_goal_id`
+- Phase 2: Quarterly check-ins, 4 UoM progress formulas, manager comment per goal per quarter
+- 3 distinct roles with differentiated permissions enforced server-side
+- CSV export (Planned vs Actual), real-time completion dashboard, audit trail
+- All validation rules enforced in Server Actions, not in the browser - cannot be bypassed via dev tools
+
+## Architecture
+
+See `ARCHITECTURE.md` for the system diagram and request flow.
+
+## Local development
+
+```bash
+git clone https://github.com/vishnuace/atomquest-portalatomquest-portal
+cd atomquest-portalatomquest-portal
+npm install
+```
+
+Create `.env.local`:
+
+```
+NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_publishable_key
+```
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Cost-optimization rationale
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **Vercel free tier:** hobby plan covers the entire deployment, including edge functions, CDN, and unlimited bandwidth at hackathon scale
+- **Supabase free tier:** 500MB Postgres, 50k MAU, includes auth - sufficient for ~5000 employees in this app
+- **Edge runtime + React Server Components:** initial HTML rendered at edge, JS payload minimized
+- **No queue, no Redis, no separate auth service:** single-vendor stack reduces operational surface
